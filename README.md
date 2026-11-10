@@ -89,7 +89,16 @@ La aplicación se abrirá automáticamente en tu navegador web en `http://localh
    - Desglose de síntomas físicos categorizados por sistema biológico.
    - Hipótesis diagnóstica con severidad y valencia emocional.
 
-3. **Historial de Casos y Navegación:**
+3. **Consulta Médica & Entrevista Clínica (MedGemma + Gemini):**
+   - **Entrevista Médica Interactiva:** Diálogo clínico guiado por fases semiológicas (Motivo de consulta, Semiología ALICIA, Antecedentes, Revisión por sistemas y Alarmas).
+   - **Transcripción Técnica por MedGemma:** Conversión de las respuestas coloquiales del paciente a terminología médica técnica estandarizada.
+   - **Pre-Diagnóstico y Diagnósticos Diferenciales:** Hipótesis diagnóstica con código CIE-10, diagnósticos diferenciales con probabilidad y justificación fisiopatológica.
+   - **Pruebas y Tratamiento:** Protocolo de estudios paraclínicos recomendados (Laboratorio, Gabinete, Imagen) y plan terapéutico con signos de alarma.
+   - **Validación Cruzada con Gemini API:** Auditoría médica de seguridad, cálculo de índice de concordancia (%) y detección de banderas rojas.
+   - **Generación de PDF Estandarizado:** Exportación directa de un informe clínico formal con diseño editorial médico profesional generado con ReportLab.
+   - **Enlace Bidireccional con NeuroSim 3D:** Envío del cuadro clínico directamente al simulador neuronal para visualizar las áreas cerebrales activadas.
+
+4. **Historial de Casos y Navegación:**
    - Almacenamiento dinámico de la sesión en `st.session_state`.
    - Navegación instantánea entre casos previos desde la barra lateral.
    - Exportación de casos en formato JSON estructurado.

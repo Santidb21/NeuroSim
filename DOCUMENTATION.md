@@ -106,3 +106,47 @@ Cada región activa se visualiza con un color que refleja la naturaleza funciona
 
 ### Normalización de Color
 Si el modelo responde con un nombre de color (ej. *"rojo"* o *"red"*), un valor RGB (`rgb(255, 23, 68)`), o una categoría funcional, la función `normalize_color()` y `resolve_category()` resuelven la entrada hacia el código hexadecimal de la paleta y determinan la distancia euclidiana en el espacio RGB para vincularlo a la leyenda interactiva.
+
+---
+
+## 4. Arquitectura del Módulo de Consulta Médica (MedGemma + Gemini)
+
+El módulo `MED//CONSULTA` incorpora un flujo completo de tele-entrevista médica, razonamiento diagnóstico, auditoría cruzada y documentación formal:
+
+```mermaid
+flowchart TD
+    A["👤 Paciente en Consulta"] -->|"Respuestas en lenguaje coloquial"| B["🩺 MedGemma (Entrevistador Clínico)"]
+    B -->|"Anamnesis guiada por fases (ALICIA)"| B
+    B -->|"Conclusión de anamnesis"| C["📋 MedGemma (Transcripción Técnica)"]
+    C -->|"Semiología formal y CIE-10"| D["🔬 Pre-Diagnóstico e Hipótesis"]
+    D --> E["🧪 Plan de Pruebas & Tratamiento"]
+    D --> F["🛡️ Gemini API (Auditor Clínico)"]
+    E --> F
+    F -->|"Dictamen de Seguridad & Concordancia %"| G["📄 Generador ReportLab (PDF)"]
+    D --> G
+    C --> G
+    G --> H["📥 Descarga de Informe Médico Estandarizado"]
+    D -->|"Enlace Bidireccional"| I["🧠 Visualización en Simulador NeuroSim 3D"]
+```
+
+### 4.1. Fases del Protocolo de Anamnesis
+1. **Motivo de Consulta:** Identificación del síntoma cardinal o molestia predominante.
+2. **Semiología ALICIA:** Aparición, Localización, Intensidad (EVA 1-10), Carácter (pulsátil, opresivo, etc.), Irradiación y Factores Atenuantes/Agravantes.
+3. **Antecedentes Mórbidos:** Enfermedades previas, cirugías, medicación habitual y alergias.
+4. **Revisión por Sistemas y Alarmas (*Red Flags*):** Descarte de fiebre, rigidez meníngea, síncope, disnea súbita o déficit neurológico focal.
+5. **Conclusión y Síntesis Técnica:** Estructuración del pre-diagnóstico y plan.
+
+### 4.2. Validación Cruzada con Gemini API
+El dictamen de Gemini audita:
+- **Índice de Concordancia Técnica:** Coherencia de la sospecha clínica respecto a la semiología descrita.
+- **Detección de Banderas Rojas:** Alertas críticas (ej. descarte de síndrome coronario agudo ante dolor torácico).
+- **Adecuación Terapéutica:** Verificación de inocuidad de las medidas y pautas de alarma.
+
+### 4.3. Motor de PDF Estandarizado (ReportLab Platypus)
+Implementado mediante un canvas de dos pasadas (`NumberedCanvas`) que genera un documento clínico formal con:
+- Encabezado institucional con ID/folio confidencial único.
+- Ficha técnica y transcripción formal en lenguaje técnico médico.
+- Tabla de diagnósticos diferenciales con nivel de sospecha y justificación.
+- Protocolo de estudios paraclínicos ordenados por prioridad de urgencia.
+- Medidas terapéuticas, datos de alarma para urgencias y sello de auditoría IA.
+- Descargo médico-legal ético y regulatorio.

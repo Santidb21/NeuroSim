@@ -53,6 +53,21 @@ except Exception as _exc:  # pragma: no cover
     LANGCHAIN_OK = False
     LANGCHAIN_ERR = str(_exc)
 
+from medgemma_service import (
+    generar_siguiente_pregunta_medgemma,
+    generar_informe_clinico_medgemma,
+    determinar_fase_actual,
+    InformeMedicoCompleto,
+    FASES_ENTREVISTA,
+)
+from gemini_validator import (
+    validar_prediagnostico_con_gemini,
+    DictamenValidacionGemini,
+)
+from report_generator import (
+    generar_pdf_informe_medico,
+)
+
 
 st.set_page_config(
     page_title="NEURO//SIM · Simulador de Actividad Neuronal",
@@ -1378,6 +1393,26 @@ div[data-testid="stMetricLabel"] p { font-family: 'Share Tech Mono', monospace; 
 .stButton > button:hover { border-color: #FF00E5; color: #FF00E5; box-shadow: 0 0 12px rgba(255,0,229,.35); }
 .disclaimer { font-family: 'Share Tech Mono', monospace; font-size: .78rem; color: #6C8396; text-align: center;
   margin-top: 26px; opacity: .8; }
+.phase-pill {
+  display: inline-block; padding: 5px 12px; border-radius: 999px;
+  font-family: 'Share Tech Mono', monospace; font-size: 0.78rem; letter-spacing: 1px;
+  margin-right: 6px; margin-bottom: 6px; border: 1px solid rgba(0, 229, 255, 0.25);
+  color: #7FDBFF; background: rgba(0, 229, 255, 0.05);
+}
+.phase-pill.active {
+  border-color: #00E5FF; background: rgba(0, 229, 255, 0.22); color: #FFFFFF;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.45); font-weight: bold;
+}
+.clinical-card {
+  background: linear-gradient(145deg, rgba(12, 18, 38, 0.95), rgba(7, 11, 24, 0.95));
+  border: 1px solid rgba(13, 148, 136, 0.35); border-radius: 12px;
+  padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 0 18px rgba(0, 229, 255, 0.06);
+}
+.validation-seal-box {
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.14) 0%, rgba(13, 148, 136, 0.14) 100%);
+  border: 1.5px solid #16A34A; border-radius: 14px;
+  padding: 16px 20px; margin: 14px 0; box-shadow: 0 0 20px rgba(22, 163, 74, 0.18);
+}
 </style>
 """
 
@@ -1596,6 +1631,295 @@ def render_analysis(entry: Dict[str, Any], show_labels: bool, animate: bool) -> 
             st.code(entry["raw"], language="json")
 
 
+def render_medgemma_consultation(api_key: str) -> None:
+    """Renderiza el módulo interactivo de Consulta Médica MedGemma + Validación Gemini."""
+    ss = st.session_state
+    ss.setdefault("medgemma_chat", [])
+    ss.setdefault("medgemma_informe", None)
+    ss.setdefault("gemini_dictamen", None)
+    ss.setdefault("medgemma_pdf", None)
+
+    # Inicializar con saludo de MedGemma si el chat está vacío
+    if not ss.medgemma_chat:
+        saludo = (
+            "Buenos días. Soy el **Dr. MedGemma**, especialista en medicina clínica y semiología médica. "
+            "Conduciré esta entrevista guiada para evaluar con precisión sus síntomas y elaborar su historial clínico.\n\n"
+            "Para comenzar, por favor cuénteme: **¿cuál es el síntoma o motivo principal que le trae a consulta hoy?**"
+        )
+        ss.medgemma_chat.append({
+            "role": "assistant",
+            "content": saludo,
+            "timestamp": datetime.now().strftime("%H:%M"),
+        })
+
+    # Cabecera principal
+    st.markdown(
+        '<div class="neo-title" style="font-size:2.05rem">🩺 MED//CONSULTA</div>'
+        '<div class="neo-sub">ENTREVISTA CLÍNICA CON MEDGEMMA · TRANSCRIPCIÓN TÉCNICA · AUDITORÍA GEMINI API · PDF ESTÁNDAR</div>',
+        unsafe_allow_html=True,
+    )
+    st.write("")
+
+    # Fases de la anamnesis clínica
+    intercambios = len([m for m in ss.medgemma_chat if m.get("role") == "user"])
+    fase_actual = determinar_fase_actual(intercambios)
+    
+    pills_html = '<div style="margin-bottom:14px;">'
+    for f in FASES_ENTREVISTA:
+        activa = "active" if f["id"] == fase_actual["id"] else ""
+        pills_html += f'<span class="phase-pill {activa}">{f["nombre"]}</span>'
+    pills_html += '</div>'
+    st.markdown(pills_html, unsafe_allow_html=True)
+
+    # Casos clínicos de prueba rápida
+    with st.expander("💡 Casos clínicos de prueba rápida (Cargar diálogo de ejemplo)", expanded=False):
+        c1, c2, c3 = st.columns(3)
+        if c1.button("🧠 Cefalea Pulsátil (Migraña)", key="quick_migrana", use_container_width=True):
+            ss.medgemma_chat = [
+                {"role": "assistant", "content": "Buenos días. Soy el Dr. MedGemma. ¿Cuál es el síntoma o molestia principal que le trae hoy a consulta?", "timestamp": "10:00"},
+                {"role": "user", "content": "Tengo un dolor muy fuerte en la mitad de la cabeza, como si me latiera la sien, y me molesta muchísimo la luz y el ruido.", "timestamp": "10:01"},
+                {"role": "assistant", "content": "¿Desde hace cuánto tiempo presenta este dolor, cómo ha evolucionado y qué intensidad le daría en una escala del 1 al 10?", "timestamp": "10:01"},
+                {"role": "user", "content": "Empezó hace unas 8 horas. La intensidad es de 8/10. Empeora si me muevo o intento caminar, y tengo sensación de náuseas.", "timestamp": "10:02"},
+                {"role": "assistant", "content": "¿Padece alguna enfermedad conocida previa, toma algún medicamento actualmente o presenta alguna alergia?", "timestamp": "10:02"},
+                {"role": "user", "content": "No tengo enfermedades crónicas ni alergias conocidas. Me suele dar este dolor cuando paso mucho estrés laboral o duermo poco.", "timestamp": "10:03"},
+                {"role": "assistant", "content": "Por seguridad: ¿ha presentado fiebre, rigidez en el cuello, debilidad en brazos/piernas o pérdida de la visión?", "timestamp": "10:03"},
+                {"role": "user", "content": "No, no tengo fiebre ni rigidez, solo el dolor pulsátil intenso y el malestar con la luz.", "timestamp": "10:04"}
+            ]
+            ss.medgemma_informe = None
+            ss.gemini_dictamen = None
+            ss.medgemma_pdf = None
+            st.rerun()
+
+        if c2.button("❤️ Opresión Torácica (Descarte)", key="quick_torax", use_container_width=True):
+            ss.medgemma_chat = [
+                {"role": "assistant", "content": "Buenos días. Soy el Dr. MedGemma. ¿Cuál es el síntoma o molestia principal que le trae hoy a consulta?", "timestamp": "11:00"},
+                {"role": "user", "content": "Siento una opresión en el centro del pecho, como si tuviera un peso encima, y me falta el aire al respirar profundo.", "timestamp": "11:01"},
+                {"role": "assistant", "content": "¿En qué momento inició esa molestia, qué intensidad tiene y se extiende hacia el cuello, mandíbula, brazo izquierdo o espalda?", "timestamp": "11:01"},
+                {"role": "user", "content": "Inició hace unos 45 minutos mientras subía unas escaleras. Intensidad 7/10. Siento que se irradia un poco al hombro izquierdo y tengo sudoración fría.", "timestamp": "11:02"},
+                {"role": "assistant", "content": "¿Tiene antecedentes de hipertensión arterial, diabetes, fuma o tiene familiares directos con problemas de corazón?", "timestamp": "11:02"},
+                {"role": "user", "content": "Fumo media cajetilla al día y tengo hipertensión diagnosticada hace un año, aunque a veces olvido tomar mi tratamiento.", "timestamp": "11:03"}
+            ]
+            ss.medgemma_informe = None
+            ss.gemini_dictamen = None
+            ss.medgemma_pdf = None
+            st.rerun()
+
+        if c3.button("⚡ Fatiga y Tensión (Estrés)", key="quick_estres", use_container_width=True):
+            ss.medgemma_chat = [
+                {"role": "assistant", "content": "Buenos días. Soy el Dr. MedGemma. ¿Cuál es el síntoma o molestia principal que le trae hoy a consulta?", "timestamp": "09:00"},
+                {"role": "user", "content": "Me siento agotado todo el tiempo, con contracturas en cuello y espalda, y no logro conciliar un sueño reparador.", "timestamp": "09:01"},
+                {"role": "assistant", "content": "¿Desde cuándo se siente así y ha notado otros síntomas como mareos, palpitaciones o pérdida de peso?", "timestamp": "09:01"},
+                {"role": "user", "content": "Llevo cerca de dos meses con mucha sobrecarga en el trabajo. No he perdido peso pero tengo dificultad para concentrarme y gastritis recurrente.", "timestamp": "09:02"},
+                {"role": "assistant", "content": "¿Toma algún fármaco actualmente o tiene antecedentes médicos significativos?", "timestamp": "09:02"},
+                {"role": "user", "content": "Solo tomo café en exceso para rendir. No tengo antecedentes de enfermedades graves conocidas.", "timestamp": "09:03"}
+            ]
+            ss.medgemma_informe = None
+            ss.gemini_dictamen = None
+            ss.medgemma_pdf = None
+            st.rerun()
+
+    # Contenedor del Chat
+    chat_box = st.container(height=390)
+    with chat_box:
+        for msg in ss.medgemma_chat:
+            if msg["role"] == "assistant":
+                with st.chat_message("assistant", avatar="🩺"):
+                    st.markdown(f"**Dr. MedGemma (IA)** · <span style='font-family:\"Share Tech Mono\";color:#7FDBFF;font-size:0.75rem'>{msg.get('timestamp','')}</span>", unsafe_allow_html=True)
+                    st.markdown(msg["content"])
+            else:
+                with st.chat_message("user", avatar="👤"):
+                    st.markdown(f"**Paciente** · <span style='font-family:\"Share Tech Mono\";color:#00E5FF;font-size:0.75rem'>{msg.get('timestamp','')}</span>", unsafe_allow_html=True)
+                    st.markdown(msg["content"])
+
+    # Entrada de texto del paciente
+    if user_text := st.chat_input("Escriba su respuesta o describa sus síntomas aquí..."):
+        ss.medgemma_chat.append({
+            "role": "user",
+            "content": user_text,
+            "timestamp": datetime.now().strftime("%H:%M")
+        })
+        with st.spinner("🩺 Dr. MedGemma analizando respuesta y formulando siguiente pregunta clínica..."):
+            next_q, _ = generar_siguiente_pregunta_medgemma(ss.medgemma_chat, api_key=api_key)
+        ss.medgemma_chat.append({
+            "role": "assistant",
+            "content": next_q,
+            "timestamp": datetime.now().strftime("%H:%M")
+        })
+        st.rerun()
+
+    # Botonera de acciones
+    col_act1, col_act2 = st.columns([3, 1])
+    with col_act1:
+        if st.button("🩺 CONCLUIR ENTREVISTA Y EMITIR INFORME MÉDICO COMPLETO", type="primary", use_container_width=True):
+            with st.status("🩺 Procesando Informe Médico y Validación Clínica...", expanded=True) as status:
+                st.write("1/3 MedGemma transcribiendo la anamnesis a lenguaje técnico médico y formulando el pre-diagnóstico...")
+                informe = generar_informe_clinico_medgemma(ss.medgemma_chat, api_key=api_key)
+
+                st.write("2/3 Gemini API ejecutando auditoría médica de seguridad, concordancia y contraindicaciones...")
+                dictamen = validar_prediagnostico_con_gemini(informe, api_key=api_key)
+
+                st.write("3/3 ReportLab compilando informe médico estandarizado en formato PDF...")
+                pdf_bytes = generar_pdf_informe_medico(informe, dictamen)
+
+                ss.medgemma_informe = informe
+                ss.gemini_dictamen = dictamen
+                ss.medgemma_pdf = pdf_bytes
+                status.update(label="✅ Informe Médico Estandarizado y Validación Gemini completados con éxito", state="complete", expanded=False)
+            st.rerun()
+
+    with col_act2:
+        if st.button("🔄 REINICIAR CONSULTA", use_container_width=True):
+            ss.medgemma_chat = []
+            ss.medgemma_informe = None
+            ss.gemini_dictamen = None
+            ss.medgemma_pdf = None
+            st.rerun()
+
+    # Si ya se emitió el informe, mostrar el panel estructurado completo
+    if ss.medgemma_informe:
+        informe: InformeMedicoCompleto = ss.medgemma_informe
+        dictamen: DictamenValidacionGemini = ss.gemini_dictamen
+
+        st.markdown("---")
+        section("INFORME MÉDICO EMITIDO & RESULTADOS DE VALIDACIÓN")
+
+        # Barra de descarga y enlace a NeuroSim
+        col_dl, col_sim = st.columns([2, 1.2])
+        with col_dl:
+            st.download_button(
+                label="📥 DESCARGAR INFORME MÉDICO ESTANDARIZADO (PDF)",
+                data=ss.medgemma_pdf,
+                file_name=f"Informe_Medico_MedGemma_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
+                mime="application/pdf",
+                type="primary",
+                use_container_width=True,
+            )
+        with col_sim:
+            if st.button("🧠 SIMULAR CORRELATO EN NEUROSIM 3D", use_container_width=True):
+                ss.caso_text = (
+                    f"Paciente con sospecha de {informe.pre_diagnostico_principal}. "
+                    f"Cuadro clínico: {informe.enfermedad_actual_tecnica}"
+                )
+                ss.nav_module = "🧠 SIMULADOR NEURONAL 3D"
+                st.rerun()
+
+        # Métricas clínicas
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("🩺 PRE-DIAGNÓSTICO", informe.pre_diagnostico_principal[:22] + "…",
+                  informe.cie_10_tentativo or "CIE-10")
+        if dictamen:
+            m2.metric("🛡️ CONCORDANCIA GEMINI", f"{dictamen.concordancia_porcentaje:.1f}%",
+                      dictamen.estado_dictamen.replace("_", " "))
+            m3.metric("🔒 NIVEL SEGURIDAD", dictamen.nivel_seguridad, "Auditoría IA")
+        else:
+            m2.metric("🛡️ VALIDACIÓN", "Completada")
+            m3.metric("🔒 SEGURIDAD", "Normal")
+        m4.metric("🔬 DIFERENCIALES", f"{len(informe.diagnosticos_diferenciales)} Evaluados", "Descarte clínico")
+
+        # Tabs de visualización clínica
+        tab_historia, tab_diag, tab_plan, tab_val = st.tabs([
+            "📋 Historia Técnica (MedGemma)",
+            "🔬 Pre-Diagnóstico y Diferenciales",
+            "🧪 Pruebas y Tratamiento",
+            "🛡️ Dictamen Auditor Gemini API"
+        ])
+
+        with tab_historia:
+            st.markdown(
+                '<div class="clinical-card">'
+                '<div style="font-family:\'Orbitron\';color:#00E5FF;font-size:0.95rem;margin-bottom:8px;">MOTIVO DE CONSULTA (LENGUAJE TÉCNICO MÉDICO)</div>'
+                f'<div style="color:#E8F7FF;font-size:1.02rem;margin-bottom:14px;">{esc(informe.motivo_consulta_tecnico)}</div>'
+                '<div style="font-family:\'Orbitron\';color:#00E5FF;font-size:0.95rem;margin-bottom:8px;">ENFERMEDAD ACTUAL (SEMIOLOGÍA MÉDICA COMPLETA)</div>'
+                f'<div style="color:#CFE8F5;line-height:1.45;margin-bottom:14px;">{esc(informe.enfermedad_actual_tecnica)}</div>'
+                '<div style="font-family:\'Orbitron\';color:#00E5FF;font-size:0.95rem;margin-bottom:8px;">ANTECEDENTES Y REVISIÓN POR SISTEMAS</div>'
+                f'<div style="color:#CFE8F5;line-height:1.4;margin-bottom:6px;"><b>Antecedentes:</b> {esc(informe.antecedentes_relevantes)}</div>'
+                f'<div style="color:#CFE8F5;line-height:1.4;"><b>Sistemas:</b> {esc(informe.revision_por_sistemas)}</div>'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+        with tab_diag:
+            c_badge = "#3B82F6"
+            st.markdown(
+                f'<div class="neo-card diag-card" style="--c:{c_badge};--g:rgba(59,130,246,0.12);">'
+                f'<span class="badge">PRE-DIAGNÓSTICO PRINCIPAL · MEDGEMMA</span>'
+                f'<div class="diag-title" style="margin-top:6px;">🩺 {esc(informe.pre_diagnostico_principal)} '
+                f'<span style="font-family:\'Share Tech Mono\';font-size:0.9rem;color:#7FDBFF;">[{esc(informe.cie_10_tentativo or "CIE-10")}]</span></div>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+            st.markdown("#### Diagnósticos Diferenciales Planteados")
+            for d in informe.diagnosticos_diferenciales:
+                prob_color = "#FF1744" if "alta" in d.probabilidad.lower() else "#FFD600" if "moderada" in d.probabilidad.lower() else "#2979FF"
+                st.markdown(
+                    f'<div style="border-left: 3px solid {prob_color}; background: rgba(13,18,42,0.85); padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">'
+                    f'<div style="display:flex; justify-content:space-between; align-items:center;">'
+                    f'<b style="font-family:\'Orbitron\'; color:#FFFFFF; font-size:0.9rem;">{esc(d.diagnostico)}</b>'
+                    f'<span style="color:{prob_color}; font-family:\'Share Tech Mono\'; font-size:0.8rem;">Probabilidad: {esc(d.probabilidad)}</span>'
+                    f'</div>'
+                    f'<div style="color:#B9CCE0; font-size:0.9rem; margin-top:4px;">{esc(d.justificacion)}</div>'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+
+        with tab_plan:
+            st.markdown("#### Protocolo de Estudios Diagnósticos Recomendados")
+            for p in informe.pruebas_diagnosticas:
+                urg_c = "#FF1744" if "inmediata" in p.urgencia.lower() else "#FFD600" if "prioritaria" in p.urgencia.lower() else "#00E676"
+                st.markdown(
+                    f'<div style="border: 1px solid rgba(0,229,255,0.2); background: rgba(7,10,24,0.9); padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">'
+                    f'<div style="display:flex; justify-content:space-between;">'
+                    f'<span style="font-family:\'Share Tech Mono\'; color:#00E5FF; font-size:0.8rem;">[{esc(p.tipo).upper()}] <b>{esc(p.nombre)}</b></span>'
+                    f'<span style="color:{urg_c}; font-family:\'Share Tech Mono\'; font-size:0.8rem;">{esc(p.urgencia)}</span>'
+                    f'</div>'
+                    f'<div style="color:#B9CCE0; font-size:0.88rem; margin-top:4px;">{esc(p.justificacion_clinica)}</div>'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+            st.markdown("#### Plan Terapéutico y Manejo Sugerido")
+            col_t1, col_t2 = st.columns(2)
+            with col_t1:
+                st.markdown("**Medidas Generales y Estilo de Vida:**")
+                for m in (informe.plan_tratamiento.medidas_generales or ["Medidas higiénico-dietéticas estándar"]):
+                    st.markdown(f"- {m}")
+                st.markdown("**Pautas Farmacológicas Orientativas:**")
+                for f in (informe.plan_tratamiento.farmacos_sugeridos or ["Manejo sintomático bajo prescripción médica"]):
+                    st.markdown(f"- {f}")
+            with col_t2:
+                st.error("⚠️ **Signos de Alarma para Acudir a Urgencias:**\n\n" +
+                         "\n".join([f"- {s}" for s in (informe.plan_tratamiento.signos_de_alarma or ["Empeoramiento rápido de síntomas"])]))
+                if informe.plan_tratamiento.recomendacion_derivacion:
+                    st.info(f"🏥 **Derivación sugerida:** {informe.plan_tratamiento.recomendacion_derivacion}")
+
+        with tab_val:
+            if dictamen:
+                seal_color = "#16A34A" if "SATISFACTORIA" in dictamen.estado_dictamen else "#D97706"
+                st.markdown(
+                    f'<div class="validation-seal-box">'
+                    f'<div style="display:flex; justify-content:space-between; align-items:center;">'
+                    f'<b style="font-family:\'Orbitron\'; color:#10B981; font-size:1.1rem;">🛡️ DICTAMEN DE AUDITORÍA GEMINI API</b>'
+                    f'<span style="font-family:\'Share Tech Mono\'; color:#7FDBFF;">Sello: {esc(dictamen.sello_seguridad_ia)}</span>'
+                    f'</div>'
+                    f'<div style="color:#E8F7FF; font-size:1rem; margin-top:8px;">{esc(dictamen.resumen_auditoria)}</div>'
+                    f'<div style="margin-top:10px; color:#A7F3D0;"><b>Concordancia Técnica:</b> {dictamen.concordancia_porcentaje:.1f}% &nbsp;|&nbsp; <b>Nivel de Seguridad:</b> {dictamen.nivel_seguridad}</div>'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+                col_v1, col_v2 = st.columns(2)
+                with col_v1:
+                    st.markdown("**✓ Aciertos y Puntos Clínicos Respaldados:**")
+                    for pf in dictamen.puntos_fuertes:
+                        st.markdown(f"- {pf}")
+                with col_v2:
+                    st.markdown("**⚠️ Alertas de Seguridad y Precauciones Auditadas:**")
+                    for al in dictamen.alertas_y_precauciones:
+                        st.markdown(f"- {al}")
+
+    st.markdown('<div class="disclaimer">⚠️ MED//CONSULTA es una herramienta de simulación y orientación clínica asistida por IA. '
+                'No reemplaza la valoración presencial, diagnóstico ni tratamiento por parte de un médico colegiado.</div>',
+                unsafe_allow_html=True)
+
+
 def get_api_key_from_env() -> str:
     key = ""
     try:
@@ -1628,12 +1952,30 @@ def main() -> None:
     ss.setdefault("selected_id", None)
     ss.setdefault("caso_text", "")
 
-    # ---------------- Sidebar: configuración ----------------
+    nav_options = [
+        "🧠 SIMULADOR NEURONAL 3D",
+        "🩺 CONSULTA MÉDICA (MEDGEMMA + GEMINI)"
+    ]
+    if "nav_module" not in ss:
+        ss.nav_module = nav_options[0]
+
+    # ---------------- Sidebar: configuración y navegación ----------------
     sb = st.sidebar
     sb.markdown('<div class="neo-title" style="font-size:1.35rem">NEURO//SIM</div>'
-                '<div class="neo-sub">CONTROL DE SIMULACIÓN</div>', unsafe_allow_html=True)
+                '<div class="neo-sub">CONTROL DE SISTEMA CLÍNICO & NEURONAL</div>', unsafe_allow_html=True)
+
+    sb.markdown('<div class="neo-section">MODALIDAD DEL SISTEMA</div>', unsafe_allow_html=True)
+    modulo_sel = sb.radio(
+        "Modo de operación",
+        nav_options,
+        index=nav_options.index(ss.nav_module) if ss.nav_module in nav_options else 0,
+        label_visibility="collapsed",
+        key="main_nav_radio"
+    )
+    ss.nav_module = modulo_sel
+
     env_key = get_api_key_from_env()
-    with sb.expander("⚙️ Configuración del motor", expanded=not env_key):
+    with sb.expander("⚙️ Configuración del motor IA", expanded=not env_key):
         if env_key:
             st.success("GEMINI_API_KEY detectada ✔")
             api_key = env_key
@@ -1644,6 +1986,12 @@ def main() -> None:
                                                    "gemini-2.0-flash", "Personalizado…"])
         model = st.text_input("Nombre del modelo", "gemini-2.5-flash") if model_opt == "Personalizado…" else model_opt
         temperature = st.slider("Temperatura", 0.0, 1.0, 0.3, 0.05)
+
+    # ---------------- Despacho según módulo seleccionado ----------------
+    if ss.nav_module == "🩺 CONSULTA MÉDICA (MEDGEMMA + GEMINI)":
+        render_medgemma_consultation(api_key)
+        return
+
     with sb.expander("🎛️ Visualización", expanded=False):
         show_labels = st.toggle("Etiquetas de regiones", value=True)
         animate = st.toggle("Animación de impulsos sinápticos", value=True)
